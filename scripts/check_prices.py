@@ -1,0 +1,258 @@
+"""Verifica os preços dos produtos em products.json, guarda o histórico
+em docs/data/history.json e manda alertas (iPhone, Mac e e-mail via ntfy).
+
+Variáveis de ambiente (configuradas como "Secrets" no GitHub):
+  NTFY_TOPIC  nome do canal no ntfy (obrigatório para receber alertas)
+  NTFY_EMAIL  e-mail para receber cópia dos alertas (opcional)
+"""
+
+import json
+import os
+import re
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+import requests
+from bs4 import BeautifulSoup
+
+ROOT = Path(__file__).resolve().parent.parent
+PRODUCTS_FILE = ROOT / "products.json"
+HISTORY_FILE = ROOT / "docs" / "data" / "history.json"
+MAX_POINTS = 3000
+
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8",
+}
+
+
+# ---------------------------------------------------------------- preço
+
+def parse_price(value: Any) -> Optional[float]:
+    """Converte '1.299,90', 'R$ 1299', '1299.90' ou 1299.9 em float."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if value > 0 else None
+    text = re.sub(r"[^\d.,]", "", str(value))
+    if not text:
+        return None
+    if "," in text and "." in text:
+        # o separador que aparece por último é o decimal
+        if text.rfind(",") > text.rfind("."):
+            text = text.replace(".", "").replace(",", ".")
+        else:
+            text = text.replace(",", "")
+    elif "," in text:
+        text = text.replace(".", "").replace(",", ".")
+    elif text.count(".") > 1 or re.search(r"\.\d{3}$", text):
+        text = text.replace(".", "")  # 1.299 = mil duzentos e noventa e nove
+    try:
+        price = float(text)
+    except ValueError:
+        return None
+    return price if price > 0 else None
+
+
+def _walk_jsonld(node: Any):
+    if isinstance(node, list):
+        for item in node:
+            yield from _walk_jsonld(item)
+    elif isinstance(node, dict):
+        yield node
+        for key in ("@graph", "offers", "mainEntity", "itemOffered"):
+            if key in node:
+                yield from _walk_jsonld(node[key])
+
+
+def price_from_jsonld(soup: BeautifulSoup) -> Optional[float]:
+    for tag in soup.find_all("script", type="application/ld+json"):
+        try:
+            data = json.loads(tag.string or "")
+        except (json.JSONDecodeError, TypeError):
+            continue
+        for node in _walk_jsonld(data):
+            kind = node.get("@type")
+            kinds = kind if isinstance(kind, list) else [kind]
+            if not any(k in ("Offer", "AggregateOffer") for k in kinds):
+                continue
+            for key in ("price", "lowPrice"):
+                price = parse_price(node.get(key))
+                if price:
+                    return price
+            spec = node.get("priceSpecification")
+            if isinstance(spec, dict):
+                price = parse_price(spec.get("price"))
+                if price:
+                    return price
+    return None
+
+
+def price_from_meta(soup: BeautifulSoup) -> Optional[float]:
+    for attr, name in (
+        ("property", "product:price:amount"),
+        ("property", "og:price:amount"),
+        ("itemprop", "price"),
+        ("name", "twitter:data1"),
+    ):
+        tag = soup.find(attrs={attr: name})
+        if tag:
+            price = parse_price(tag.get("content") or tag.get_text())
+            if price:
+                return price
+    return None
+
+
+def extract_price(html: str, selector: Optional[str] = None) -> Optional[float]:
+    soup = BeautifulSoup(html, "html.parser")
+    if selector:  # seletor CSS manual tem prioridade
+        tag = soup.select_one(selector)
+        if tag:
+            return parse_price(tag.get("content") or tag.get_text(" ", strip=True))
+        return None
+    return price_from_jsonld(soup) or price_from_meta(soup)
+
+
+# Seletores conhecidos, usados quando a página não traz o preço em JSON-LD
+KNOWN_SELECTORS = {
+    "mercadolivre.com.br": "meta[itemprop=price], .ui-pdp-price__second-line .andes-money-amount",
+    "amazon.com.br": "#corePrice_feature_div .a-offscreen, #apex_desktop .a-offscreen, .a-price .a-offscreen",
+    "magazineluiza.com.br": "[data-testid=price-value]",
+}
+
+
+def site_selector(url: str) -> Optional[str]:
+    for domain, sel in KNOWN_SELECTORS.items():
+        if domain in url:
+            return sel
+    return None
+
+
+def fetch_price(product: dict) -> float:
+    url = product["url"]
+    selector = product.get("selector")
+    price = None
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=30)
+        if resp.ok:
+            price = extract_price(resp.text, selector)
+            if price is None and not selector and site_selector(url):
+                price = extract_price(resp.text, site_selector(url))
+    except requests.RequestException as exc:
+        raise ValueError(f"Não consegui abrir a página: {exc}") from exc
+    if not resp.ok:
+        raise ValueError(f"O site respondeu com erro {resp.status_code} (pode estar bloqueando robôs).")
+
+    if price is None:
+        raise ValueError(
+            "Preço não encontrado (o site pode ter bloqueado o robô, "
+            "ou é preciso informar um 'selector')."
+        )
+    return price
+
+
+# ------------------------------------------------------------- alertas
+
+def brl(value: float) -> str:
+    s = f"{value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"R$ {s}"
+
+
+def notify(title: str, message: str, url: str) -> bool:
+    topic = os.environ.get("NTFY_TOPIC", "").strip()
+    if not topic:
+        print("  (sem NTFY_TOPIC configurado: alerta não enviado)")
+        return False
+    payload = {
+        "topic": topic,
+        "title": title,
+        "message": message,
+        "click": url,
+        "tags": ["moneybag"],
+        "priority": 4,
+    }
+    email = os.environ.get("NTFY_EMAIL", "").strip()
+    if email:
+        payload["email"] = email
+    server = os.environ.get("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
+    try:
+        r = requests.post(server, data=json.dumps(payload).encode("utf-8"), timeout=20)
+        r.raise_for_status()
+        print("  alerta enviado")
+        return True
+    except requests.RequestException as exc:
+        print(f"  falha ao enviar alerta: {exc}")
+        return False
+
+
+# ---------------------------------------------------------------- main
+
+def main() -> int:
+    products = json.loads(PRODUCTS_FILE.read_text(encoding="utf-8"))
+    history = {}
+    if HISTORY_FILE.exists():
+        history = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
+
+    now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    active_ids = set()
+
+    for product in products:
+        pid = product["id"]
+        active_ids.add(pid)
+        entry = history.setdefault(pid, {"history": []})
+        entry.update(
+            name=product["name"],
+            url=product["url"],
+            target_price=product.get("target_price"),
+            last_checked=now,
+        )
+        print(f"> {product['name']}")
+        try:
+            price = fetch_price(product)
+        except Exception as exc:  # noqa: BLE001
+            entry["last_error"] = str(exc)[:300]
+            print(f"  erro: {exc}")
+            continue
+
+        entry["last_error"] = None
+        previous = entry["history"][-1]["price"] if entry["history"] else None
+        entry["history"].append({"t": now, "price": price})
+        entry["history"] = entry["history"][-MAX_POINTS:]
+        print(f"  preço: {brl(price)}")
+
+        target = product.get("target_price")
+        last_alert = entry.get("last_alert_price")
+        if target and price <= target:
+            # avisa ao atingir o alvo e de novo se cair ainda mais
+            if last_alert is None or price < last_alert:
+                sent = notify(
+                    f"Baixou: {product['name']}",
+                    f"Agora {brl(price)} (alvo {brl(target)})"
+                    + (f", antes {brl(previous)}" if previous else ""),
+                    product["url"],
+                )
+                if sent:
+                    entry["last_alert_price"] = price
+        elif last_alert is not None and target and price > target:
+            entry["last_alert_price"] = None  # voltou a subir: rearma o alerta
+
+        time.sleep(2)  # gentil com os sites
+
+    # remove do painel produtos tirados de products.json
+    history = {k: v for k, v in history.items() if k in active_ids}
+    HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+    HISTORY_FILE.write_text(
+        json.dumps(history, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monitor de preços</title>
+<style>
+  :root {
+    --bg: #f6f6f3; --card: #ffffff; --ink: #1c1c1a; --muted: #6b6b66;
+    --line: #e4e4de; --accent: #2f6fdb; --good: #1f8a4c; --good-bg: #e6f4ec;
+    --bad: #b3261e; --bad-bg: #fbeaea; --chart: #2f6fdb; --target: #1f8a4c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141413; --card: #1e1e1c; --ink: #ecece8; --muted: #9a9a93;
+      --line: #2e2e2b; --accent: #7aa7ff; --good: #5cc98a; --good-bg: #17301f;
+      --bad: #ff8a80; --bad-bg: #3a1c1a; --chart: #7aa7ff; --target: #5cc98a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 20px 60px; }
+  header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; margin-bottom: 24px; }
+  h1 { font-size: 26px; margin: 0; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .btn {
+    display: inline-block; padding: 8px 14px; border-radius: 8px; font-size: 14px;
+    background: var(--accent); color: #fff; text-decoration: none; font-weight: 600;
+  }
+  .btn.ghost { background: transparent; color: var(--accent); border: 1px solid var(--line); }
+  .actions { display: flex; gap: 8px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 16px; }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 16px 16px 12px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .card.hit { border-color: var(--good); box-shadow: 0 0 0 1px var(--good) inset; }
+  .top { display: flex; justify-content: space-between; gap: 8px; align-items: start; }
+  .name { font-weight: 600; color: var(--ink); text-decoration: none; }
+  .name:hover { text-decoration: underline; }
+  .pill { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
+  .pill.good { background: var(--good-bg); color: var(--good); }
+  .pill.bad { background: var(--bad-bg); color: var(--bad); }
+  .pill.wait { background: var(--line); color: var(--muted); }
+  .price { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .delta { font-size: 13px; font-weight: 600; margin-left: 6px; }
+  .delta.down { color: var(--good); } .delta.up { color: var(--bad); }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; font-size: 12px; color: var(--muted); }
+  .stats b { display: block; color: var(--ink); font-size: 14px; font-variant-numeric: tabular-nums; }
+  svg.chart { width: 100%; height: 90px; display: block; }
+  .foot { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
+  .err { font-size: 12px; color: var(--bad); }
+  .empty { background: var(--card); border: 1px dashed var(--line); border-radius: 12px; padding: 32px; text-align: center; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Monitor de preços</h1>
+      <div class="sub" id="summary">Carregando…</div>
+    </div>
+    <div class="actions">
+      <a class="btn ghost" id="run" target="_blank" rel="noopener">Verificar agora</a>
+      <a class="btn" id="edit" target="_blank" rel="noopener">+ Produto</a>
+    </div>
+  </header>
+  <section class="grid" id="grid"></section>
+</main>
+
+<script>
+const fmt = v => v == null ? "—" : v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const when = iso => iso ? new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "—";
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// Links para editar a lista e rodar a verificação (deduzidos do endereço usuario.github.io/repo)
+(function repoLinks() {
+  const m = location.hostname.match(/^([^.]+)\.github\.io$/);
+  const repo = location.pathname.split("/").filter(Boolean)[0];
+  if (m && repo) {
+    const base = `https://github.com/${m[1]}/${repo}`;
+    document.getElementById("edit").href = `${base}/edit/main/products.json`;
+    document.getElementById("run").href = `${base}/actions/workflows/check-prices.yml`;
+  } else {
+    document.getElementById("edit").style.display = "none";
+    document.getElementById("run").style.display = "none";
+  }
+})();
+
+function chart(points, target) {
+  const W = 300, H = 90, P = 4;
+  if (points.length < 2) {
+    return `<svg class="chart" viewBox="0 0 ${W} ${H}"><text x="${W/2}" y="${H/2}" text-anchor="middle" fill="currentColor" opacity=".5" font-size="12">Histórico aparece após 2 verificações</text></svg>`;
+  }
+  const prices = points.map(p => p.price);
+  let lo = Math.min(...prices, target ?? Infinity), hi = Math.max(...prices, target ?? -Infinity);
+  if (hi === lo) { hi += 1; lo -= 1; }
+  const t0 = new Date(points[0].t).getTime(), t1 = new Date(points.at(-1).t).getTime() || t0 + 1;
+  const x = t => P + (W - 2 * P) * ((new Date(t).getTime() - t0) / Math.max(t1 - t0, 1));
+  const y = v => P + (H - 2 * P) * (1 - (v - lo) / (hi - lo));
+  // degraus: o preço vale até a próxima verificação
+  let d = `M${x(points[0].t)},${y(points[0].price)}`;
+  for (let i = 1; i < points.length; i++) d += `H${x(points[i].t)}V${y(points[i].price)}`;
+  const last = points.at(-1);
+  const tline = target ? `<line x1="${P}" x2="${W-P}" y1="${y(target)}" y2="${y(target)}" stroke="var(--target)" stroke-dasharray="4 4" stroke-width="1"/>` : "";
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+    ${tline}
+    <path d="${d}" fill="none" stroke="var(--chart)" stroke-width="2" vector-effect="non-scaling-stroke"/>
+    <circle cx="${x(last.t)}" cy="${y(last.price)}" r="3" fill="var(--chart)"/>
+  </svg>`;
+}
+
+function card(id, p) {
+  const h = p.history || [];
+  const cur = h.at(-1)?.price ?? null;
+  const prev = h.length > 1 ? h.at(-2).price : null;
+  const prices = h.map(x => x.price);
+  const min = prices.length ? Math.min(...prices) : null;
+  const max = prices.length ? Math.max(...prices) : null;
+  const hit = cur != null && p.target_price && cur <= p.target_price;
+  let pill = `<span class="pill wait">Aguardando</span>`;
+  if (p.last_error && cur == null) pill = `<span class="pill bad">Erro</span>`;
+  else if (hit) pill = `<span class="pill good">No alvo!</span>`;
+  else if (cur != null && p.target_price) {
+    const falta = ((cur - p.target_price) / cur * 100).toFixed(0);
+    pill = `<span class="pill wait">Faltam ${falta}%</span>`;
+  }
+  let delta = "";
+  if (cur != null && prev != null && cur !== prev) {
+    const pct = ((cur - prev) / prev * 100).toFixed(1).replace(".", ",");
+    delta = `<span class="delta ${cur < prev ? "down" : "up"}">${cur < prev ? "▼" : "▲"} ${pct}%</span>`;
+  }
+  return `<article class="card ${hit ? "hit" : ""}">
+    <div class="top">
+      <a class="name" href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.name)}</a>${pill}
+    </div>
+    <div><span class="price">${fmt(cur)}</span>${delta}</div>
+    ${chart(h, p.target_price)}
+    <div class="stats">
+      <div>Alvo<b>${fmt(p.target_price)}</b></div>
+      <div>Menor<b>${fmt(min)}</b></div>
+      <div>Maior<b>${fmt(max)}</b></div>
+    </div>
+    ${p.last_error ? `<div class="err">Última tentativa falhou: ${esc(p.last_error)}</div>` : ""}
+    <div class="foot"><span>Verificado ${when(p.last_checked)}</span><span>${h.length} registros</span></div>
+  </article>`;
+}
+
+fetch("data/history.json?" + Date.now())
+  .then(r => r.json())
+  .then(data => {
+    const items = Object.entries(data);
+    const grid = document.getElementById("grid");
+    if (!items.length) {
+      grid.outerHTML = `<div class="empty">Nenhum preço ainda. Adicione produtos em <code>products.json</code> e rode a verificação.</div>`;
+      document.getElementById("summary").textContent = "Sem dados";
+      return;
+    }
+    items.sort((a, b) => {
+      const hit = p => p.history?.length && p.target_price && p.history.at(-1).price <= p.target_price;
+      return hit(b[1]) - hit(a[1]);
+    });
+    grid.innerHTML = items.map(([id, p]) => card(id, p)).join("");
+    const hits = items.filter(([, p]) => p.history?.length && p.target_price && p.history.at(-1).price <= p.target_price).length;
+    const last = items.map(([, p]) => p.last_checked).sort().at(-1);
+    document.getElementById("summary").textContent =
+      `${items.length} produto${items.length > 1 ? "s" : ""} · ${hits} no preço-alvo · atualizado ${when(last)}`;
+  })
+  .catch(() => { document.getElementById("summary").textContent = "Não consegui carregar os dados."; });
+</script>
+</body>
+</html>

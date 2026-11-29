@@ -37,8 +37,16 @@ Os avisos usam o **ntfy**, um app gratuito de notificações.
 2. Nos dois, toque em **+** e assine um tópico com um nome difícil de adivinhar,
    por exemplo `precos-ana-7k2q9x` (quem souber o nome pode ler os avisos).
 3. No GitHub: **Settings → Secrets and variables → Actions → New repository secret**:
-   - `NTFY_TOPIC` = o nome do tópico (ex.: `precos-ana-7k2q9x`)
-   - `NTFY_EMAIL` = seu e-mail, para receber cópia (opcional)
+   `NTFY_TOPIC` = o nome do tópico (ex.: `precos-ana-7k2q9x`).
+
+**Cópia por e-mail (opcional).** Os e-mails saem de uma conta Gmail sua:
+
+1. Ative a verificação em duas etapas da conta Google e crie uma **senha de app**
+   em <https://myaccount.google.com/apppasswords> (nome: "Monitor de preços").
+2. Crie mais três secrets no GitHub:
+   - `GMAIL_USER` = o Gmail que vai enviar (ex.: `voce@gmail.com`)
+   - `GMAIL_APP_PASSWORD` = a senha de app de 16 letras
+   - `ALERT_EMAIL` = o e-mail que recebe os alertas (pode ser Hotmail, Outlook etc.)
 
 Você recebe um aviso quando o preço fica **igual ou abaixo do alvo**, e outro se
 ele cair ainda mais. Se voltar a subir acima do alvo, o alerta é rearmado.

@@ -3,15 +3,19 @@ em docs/data/history.json e manda alertas (iPhone, Mac e e-mail via ntfy).
 
 Variáveis de ambiente (configuradas como "Secrets" no GitHub):
   NTFY_TOPIC  nome do canal no ntfy (obrigatório para receber alertas)
-  NTFY_EMAIL  e-mail para receber cópia dos alertas (opcional)
+  ALERT_EMAIL         e-mail que recebe cópia dos alertas (opcional)
+  GMAIL_USER          conta Gmail que envia os e-mails (opcional)
+  GMAIL_APP_PASSWORD  "senha de app" dessa conta Gmail (opcional)
 """
 
 import json
 import os
 import re
+import smtplib
 import sys
 import time
 from datetime import datetime, timezone
+from email.message import EmailMessage
 from pathlib import Path
 from typing import Any, Optional
 
@@ -165,7 +169,34 @@ def brl(value: float) -> str:
     return f"R$ {s}"
 
 
+def send_email(title: str, message: str, url: str) -> bool:
+    to = os.environ.get("ALERT_EMAIL", "").strip()
+    user = os.environ.get("GMAIL_USER", "").strip()
+    pwd = os.environ.get("GMAIL_APP_PASSWORD", "").replace(" ", "").strip()
+    if not (to and user and pwd):
+        return False
+    msg = EmailMessage()
+    msg["Subject"] = title
+    msg["From"] = f"Monitor de preços <{user}>"
+    msg["To"] = to
+    msg.set_content(f"{message}\n\nVer produto: {url}")
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as smtp:
+            smtp.login(user, pwd)
+            smtp.send_message(msg)
+        print("  e-mail enviado")
+        return True
+    except (smtplib.SMTPException, OSError) as exc:
+        print(f"  falha ao enviar e-mail: {exc}")
+        return False
+
+
 def notify(title: str, message: str, url: str) -> bool:
+    emailed = send_email(title, message, url)
+    return push(title, message, url) or emailed
+
+
+def push(title: str, message: str, url: str) -> bool:
     topic = os.environ.get("NTFY_TOPIC", "").strip()
     if not topic:
         print("  (sem NTFY_TOPIC configurado: alerta não enviado)")
@@ -178,9 +209,6 @@ def notify(title: str, message: str, url: str) -> bool:
         "tags": ["moneybag"],
         "priority": 4,
     }
-    email = os.environ.get("NTFY_EMAIL", "").strip()
-    if email:
-        payload["email"] = email
     server = os.environ.get("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
     try:
         r = requests.post(server, data=json.dumps(payload).encode("utf-8"), timeout=20)

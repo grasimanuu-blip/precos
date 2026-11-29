@@ -1,20 +1,18 @@
 {
- "mouse-g203": {
-  "history": [
-   {
-    "t": "2026-11-29T19:55:46+00:00",
-    "price": 79.99
-   },
-   {
-    "t": "2026-11-29T20:10:58+00:00",
-    "price": 79.99
-   }
-  ],
-  "name": "Mouse Logitech G203 (exemplo)",
-  "url": "https://www.kabum.com.br/produto/112948/mouse-gamer-logitech-g203-lightsync-rgb-efeito-de-ondas-de-cor-6-botoes-programaveis-e-ate-8-000-dpi-preto-910-005793",
-  "target_price": 85.0,
-  "last_checked": "2026-11-29T20:10:58+00:00",
-  "last_error": null,
-  "last_alert_price": 79.99
+ "ml-MLB80809001": {
+  "history": [],
+  "name": "ml-MLB80809001",
+  "url": "https://www.mercadolivre.com.br/p/MLB80809001",
+  "target_price": null,
+  "last_checked": "2026-11-29T20:26:31+00:00",
+  "last_error": "Mercado Livre bloqueia robôs: configure ML_CLIENT_ID e ML_CLIENT_SECRET."
+ },
+ "ml-MLB37444390": {
+  "history": [],
+  "name": "ml-MLB37444390",
+  "url": "https://www.mercadolivre.com.br/p/MLB37444390",
+  "target_price": null,
+  "last_checked": "2026-11-29T20:26:31+00:00",
+  "last_error": "Mercado Livre bloqueia robôs: configure ML_CLIENT_ID e ML_CLIENT_SECRET."
  }
 }

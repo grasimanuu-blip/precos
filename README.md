@@ -66,7 +66,8 @@ Cada produto é um bloco assim:
 ```
 
 - `id`: um apelido único, sem espaços.
-- `target_price`: o preço que dispara o alerta.
+- `target_price` (opcional): o preço que dispara o alerta. Sem ele, você é avisada toda vez que o preço cair.
+- `name` (opcional): para Mercado Livre, o nome é preenchido sozinho.
 - `selector` (opcional): se o robô não achar o preço, informe o seletor CSS do
   elemento que mostra o preço na página.
 
@@ -81,7 +82,7 @@ O robô lê o preço que a própria loja publica na página para o Google
 | Loja | Funciona? |
 |---|---|
 | Kabum | Sim |
-| Mercado Livre | Não: exige verificação anti-robô |
+| Mercado Livre | Sim, pela API oficial (precisa de `ML_CLIENT_ID` e `ML_CLIENT_SECRET`) |
 | Amazon | Não: exige verificação anti-robô |
 | Magazine Luiza | Não: bloqueia acesso automático (erro 403) |
 

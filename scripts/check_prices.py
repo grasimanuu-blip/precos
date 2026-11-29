@@ -143,6 +143,7 @@ def site_selector(url: str) -> Optional[str]:
 
 ML_API = "https://api.mercadolibre.com"
 _ml_token: Optional[str] = None
+FOUND_NAMES: dict = {}  # nome oficial descoberto pela API, por link
 
 
 def ml_token() -> str:
@@ -182,6 +183,8 @@ def ml_price(url: str) -> float:
     if m:  # página de catálogo: menor preço entre os vendedores
         pid = m.group(1).upper()
         data = ml_get(f"/products/{pid}")
+        if data.get("name"):
+            FOUND_NAMES[url] = data["name"]
         winner = (data.get("buy_box_winner") or {}).get("price")
         prices = [winner] if winner else []
         try:
@@ -196,6 +199,8 @@ def ml_price(url: str) -> float:
     if not m:
         raise ValueError("Não achei o código MLB no link do Mercado Livre.")
     data = ml_get(f"/items/MLB{m.group(1)}")
+    if data.get("title"):
+        FOUND_NAMES[url] = data["title"]
     if data.get("status") not in (None, "active"):
         raise ValueError(f"Anúncio {data.get('status')} no Mercado Livre.")
     return float(data["price"])
@@ -300,12 +305,12 @@ def main() -> int:
         active_ids.add(pid)
         entry = history.setdefault(pid, {"history": []})
         entry.update(
-            name=product["name"],
+            name=product.get("name") or entry.get("name") or pid,
             url=product["url"],
             target_price=product.get("target_price"),
             last_checked=now,
         )
-        print(f"> {product['name']}")
+        print(f"> {entry['name']}")
         try:
             price = fetch_price(product)
         except Exception as exc:  # noqa: BLE001
@@ -314,6 +319,9 @@ def main() -> int:
             continue
 
         entry["last_error"] = None
+        if not product.get("name") and FOUND_NAMES.get(product["url"]):
+            entry["name"] = FOUND_NAMES[product["url"]]
+        name = entry["name"]
         previous = entry["history"][-1]["price"] if entry["history"] else None
         entry["history"].append({"t": now, "price": price})
         entry["history"] = entry["history"][-MAX_POINTS:]
@@ -321,18 +329,27 @@ def main() -> int:
 
         target = product.get("target_price")
         last_alert = entry.get("last_alert_price")
-        if target and price <= target:
+        if not target:
+            # sem preço-alvo: avisa toda vez que o preço cair
+            if previous is not None and price < previous:
+                pct = (previous - price) / previous * 100
+                notify(
+                    f"Baixou: {name}",
+                    f"De {brl(previous)} para {brl(price)} (-{pct:.0f}%)",
+                    product["url"],
+                )
+        elif price <= target:
             # avisa ao atingir o alvo e de novo se cair ainda mais
             if last_alert is None or price < last_alert:
                 sent = notify(
-                    f"Baixou: {product['name']}",
+                    f"Baixou: {name}",
                     f"Agora {brl(price)} (alvo {brl(target)})"
                     + (f", antes {brl(previous)}" if previous else ""),
                     product["url"],
                 )
                 if sent:
                     entry["last_alert_price"] = price
-        elif last_alert is not None and target and price > target:
+        elif last_alert is not None:
             entry["last_alert_price"] = None  # voltou a subir: rearma o alerta
 
         time.sleep(2)  # gentil com os sites

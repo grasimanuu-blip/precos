@@ -121,7 +121,7 @@ function card(id, p) {
   const min = prices.length ? Math.min(...prices) : null;
   const max = prices.length ? Math.max(...prices) : null;
   const hit = cur != null && p.target_price && cur <= p.target_price;
-  let pill = `<span class="pill wait">Aguardando</span>`;
+  let pill = `<span class="pill wait">${cur != null ? "Acompanhando" : "Aguardando"}</span>`;
   if (p.last_error && cur == null) pill = `<span class="pill bad">Erro</span>`;
   else if (hit) pill = `<span class="pill good">No alvo!</span>`;
   else if (cur != null && p.target_price) {
@@ -140,7 +140,7 @@ function card(id, p) {
     <div><span class="price">${fmt(cur)}</span>${delta}</div>
     ${chart(h, p.target_price)}
     <div class="stats">
-      <div>Alvo<b>${fmt(p.target_price)}</b></div>
+      <div>${p.target_price ? "Alvo" : "Inicial"}<b>${fmt(p.target_price ?? h[0]?.price)}</b></div>
       <div>Menor<b>${fmt(min)}</b></div>
       <div>Maior<b>${fmt(max)}</b></div>
     </div>

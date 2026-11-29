@@ -139,8 +139,72 @@ def site_selector(url: str) -> Optional[str]:
     return None
 
 
+# ------------------------------------------------- Mercado Livre (API oficial)
+
+ML_API = "https://api.mercadolibre.com"
+_ml_token: Optional[str] = None
+
+
+def ml_token() -> str:
+    global _ml_token
+    if _ml_token:
+        return _ml_token
+    cid = os.environ.get("ML_CLIENT_ID", "").strip()
+    secret = os.environ.get("ML_CLIENT_SECRET", "").strip()
+    if not (cid and secret):
+        raise ValueError("Mercado Livre bloqueia robôs: configure ML_CLIENT_ID e ML_CLIENT_SECRET.")
+    r = requests.post(
+        f"{ML_API}/oauth/token",
+        data={"grant_type": "client_credentials", "client_id": cid, "client_secret": secret},
+        headers={"Accept": "application/json"},
+        timeout=30,
+    )
+    if not r.ok:
+        raise ValueError(f"Mercado Livre recusou as chaves ({r.status_code}): {r.text[:150]}")
+    _ml_token = r.json()["access_token"]
+    return _ml_token
+
+
+def ml_get(path: str) -> Any:
+    r = requests.get(
+        f"{ML_API}{path}",
+        headers={"Authorization": f"Bearer {ml_token()}", "Accept": "application/json"},
+        timeout=30,
+    )
+    if not r.ok:
+        raise ValueError(f"API do Mercado Livre respondeu {r.status_code} em {path}: {r.text[:150]}")
+    return r.json()
+
+
+def ml_price(url: str) -> float:
+    """Aceita link de catálogo (/p/MLB123) ou de anúncio (MLB-123456-...)."""
+    m = re.search(r"/p/(MLB\d+)", url, re.I)
+    if m:  # página de catálogo: menor preço entre os vendedores
+        pid = m.group(1).upper()
+        data = ml_get(f"/products/{pid}")
+        winner = (data.get("buy_box_winner") or {}).get("price")
+        prices = [winner] if winner else []
+        try:
+            items = ml_get(f"/products/{pid}/items").get("results", [])
+            prices += [i.get("price") for i in items if i.get("price")]
+        except ValueError:
+            pass
+        if not prices:
+            raise ValueError("Produto do catálogo sem ofertas ativas no momento.")
+        return float(min(prices))
+    m = re.search(r"MLB-?(\d+)", url, re.I)
+    if not m:
+        raise ValueError("Não achei o código MLB no link do Mercado Livre.")
+    data = ml_get(f"/items/MLB{m.group(1)}")
+    if data.get("status") not in (None, "active"):
+        raise ValueError(f"Anúncio {data.get('status')} no Mercado Livre.")
+    return float(data["price"])
+
+
 def fetch_price(product: dict) -> float:
     url = product["url"]
+    if re.search(r"mercadoli[vb]re\.com", url):
+        return ml_price(url)
     selector = product.get("selector")
     price = None
     try:

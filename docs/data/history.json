@@ -4,7 +4,7 @@
   "name": "ml-MLB80809001",
   "url": "https://www.mercadolivre.com.br/p/MLB80809001",
   "target_price": null,
-  "last_checked": "2026-12-12T07:50:44+00:00",
+  "last_checked": "2026-12-12T10:32:09+00:00",
   "last_error": "Mercado Livre bloqueia robôs: configure ML_CLIENT_ID e ML_CLIENT_SECRET."
  },
  "ml-MLB37444390": {
@@ -12,7 +12,7 @@
   "name": "ml-MLB37444390",
   "url": "https://www.mercadolivre.com.br/p/MLB37444390",
   "target_price": null,
-  "last_checked": "2026-12-12T07:50:44+00:00",
+  "last_checked": "2026-12-12T10:32:09+00:00",
   "last_error": "Mercado Livre bloqueia robôs: configure ML_CLIENT_ID e ML_CLIENT_SECRET."
  }
 }
